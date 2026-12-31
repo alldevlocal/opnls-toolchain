@@ -55,7 +55,7 @@ jobs:
   build:
     name: Regenerate bin
     if: github.event_name == 'push' && github.actor != 'github-actions[bot]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
         with:
