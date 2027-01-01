@@ -12,13 +12,24 @@ BIN := $(ROOT)/bin
 ISSUE_FILE := $(BIN)/.issue
 TOOLS := $(notdir $(patsubst %/,%,$(wildcard src/*/)))
 
+# SDCC banner, written to bin/sdcc/.banner. It matches the SDCC_BANNER
+# value that the main repo's Makefile computes from the toolchain submodule.
+SDCC_DIR := src/sdcc
+SDCC_REV := $(shell git log -1 --format=%h -- $(SDCC_DIR) 2>/dev/null)
+ifneq ($(SDCC_REV),)
+ifneq ($(shell git status --porcelain --untracked-files=no -- $(SDCC_DIR) 2>/dev/null),)
+SDCC_REV := $(SDCC_REV)-dirty
+endif
+endif
+SDCC_BANNER = $(if $(SDCC_REV),toolchain/src/sdcc/ at $(SDCC_REV),toolchain/bin/sdcc) ($(words $(wildcard $(SDCC_DIR)/*.patch)) patches)
+
 # Checksum of the source files of one tool directory. Build output under
 # output/ and Python bytecode are ignored, because they are not sources.
 CHECKSUM = cd $(1) && find . -type f \
 	! -path './output/*' ! -path '*/__pycache__/*' ! -name '*.pyc' \
 	-print0 | LC_ALL=C sort -z | xargs -0 cksum | cksum | cut -d' ' -f1
 
-.PHONY: all clean build-tool utils-links
+.PHONY: all clean build-tool utils-links sdcc-banner
 .DEFAULT_GOAL := all
 
 all:
@@ -43,6 +54,7 @@ all:
 		done; \
 	fi
 	@$(MAKE) --no-print-directory utils-links
+	@$(MAKE) --no-print-directory sdcc-banner
 
 # Build and install one tool, then record its source checksum. A failed build
 # stops before the checksum is written.
@@ -67,10 +79,17 @@ utils-links:
 		ln -sfn ../../$$f $(BIN)/utils/$$(basename $$f); \
 	done
 
+# The banner is written on every build, like the utils symlinks, so a missing
+# file is restored and the revision follows the source tree.
+sdcc-banner:
+	@mkdir -p $(BIN)/sdcc
+	@printf '%s\n' '$(SDCC_BANNER)' > $(BIN)/sdcc/.banner
+
 # SDCC is downloaded, patched and built by src/sdcc/build.sh into the prefix.
 install-sdcc:
 	rm -rf $(BIN)/sdcc
 	sh src/sdcc/build.sh $(BIN)/sdcc
+	@$(MAKE) --no-print-directory sdcc-banner
 
 clean:
 	rm -rf $(BIN)
