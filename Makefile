@@ -70,11 +70,11 @@ build-tool:
 install-utils: utils-links
 	$(MAKE) -B -C src/utils BUILDDIR=$(BIN)/utils
 
-# The Python scripts are not compiled, so bin/utils gets a symlink to each
-# source file. This runs on every build so a missing link is restored.
+# The Python and shell scripts are not compiled, so bin/utils gets a symlink
+# to each source file. This runs on every build so a missing link is restored.
 utils-links:
 	@mkdir -p $(BIN)/utils
-	@for f in src/utils/*.py; do \
+	@for f in src/utils/*.py src/utils/*.sh; do \
 		[ -e "$$f" ] || continue; \
 		ln -sfn ../../$$f $(BIN)/utils/$$(basename $$f); \
 	done
