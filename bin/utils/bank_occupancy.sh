@@ -1,0 +1,1 @@
+../../src/utils/bank_occupancy.sh
