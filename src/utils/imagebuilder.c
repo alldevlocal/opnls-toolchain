@@ -4,8 +4,8 @@
  *
  *   0x0000 - 0x4fff  first-stage bootloader (RTL837x)
  *   0x0000 - 0x3fff  RTL836x only: 00 40 then the code-RAM part from 0x2
- *   0x5000 - 0xbffd  mini updater
- *   0xbffe - 0xbfff  CRC16 of the mini updater
+ *   0x5000 - 0xbffd  fw_updater
+ *   0xbffe - 0xbfff  CRC16 of the fw_updater
  *   0xc000 - config   application main-code region:
  *                     0xc000  2 bytes  N = region size / 256
  *                     0xc002  ...      code for code RAM 0x0000-0x3ffd
@@ -17,20 +17,20 @@
  * The region ends where the configuration starts, so its CRC covers the code
  * RAM part, the banked code and the web UI data alike.  M and the CRC are
  * written here, but the CRC itself is only correct once the web UI and the
- * configuration are in the image, so utils/crc_calculator fills it in
+ * configuration are in the image, so toolchain/bin/utils/crc_calculator fills it in
  * after them.
  *
  * Without -b the image is for the RTL836x, which has no first stage.  Its
  * reset autoload reads flash 0x0 like the RTL837x one, so the same 00 40
  * header and the app's code-RAM part sit at 0x0-0x3fff there.  The replica
  * at 0xc002-0xffff keeps the N*256-byte region at 0xc000 complete: an
- * uploader that writes from 0xc000 updates it without knowing about 0x2.
+ * fw_updater that writes from 0xc000 updates it without knowing about 0x2.
  *
  * PSBANK n maps flash 0x4000 + (n - 1) * 0xc000 to the CPU window
  * 0x4000-0xffff, so a bank linked by SDCC at logical bank n belongs at that
  * flash address.  BANK1 therefore cannot be used for application code: PSBANK
  * 1 is the bootloader's own window (0x4000-0xffff), which holds the first
- * stage and the mini updater.  The application links its former BANK1 code at
+ * stage and the fw_updater.  The application links its former BANK1 code at
  * 0x54000 (bank 5, flash 0x34000) instead.
  */
 #include <stdint.h>
@@ -50,8 +50,8 @@
 #define IMAGE_SIZE	0x80000UL	/* 512 KiB: what the build produces */
 #define FLASH_MAX_SIZE	0x400000UL	/* 4 MiB, the largest supported part */
 #define FIRST_STAGE_END	0x5000UL	/* the bootloader image ends here */
-#define MINI_START	0x5000UL
-#define MINI_END	0xbffeUL	/* the mini image spans 0x5000-0xbfff */
+#define FW_UPDATER_START	0x5000UL
+#define FW_UPDATER_END	0xbffeUL	/* the fw_updater image spans 0x5000-0xbfff */
 #define APP_START	0xc000UL
 /* The main-code region runs from APP_START to the configuration start, so it
  * covers the code RAM part, the banked code and the web UI data: with the
@@ -72,14 +72,14 @@ const char *argp_program_version = "imagebuilder 0.2";
 const char *argp_program_bug_address = "https://github.com/logicog/OpnLS/issues";
 static char doc[] =
 	"Create a flash image in the first-stage bootloader's layout: bootloader "
-	"at 0, mini updater at 0x5000 and the application from 0xc000.  Without "
+	"at 0, fw_updater at 0x5000 and the application from 0xc000.  Without "
 	"-b the image is for the RTL836x, which has no first stage: the "
 	"application's code-RAM part sits at 0x2 and is repeated at 0xc002.";
 static char args_doc[] = "OUTPUT_IMAGE";
 static struct argp_option options[] = {
 	{ "input", 'i', "FILE", 0, "Linked application image (opnls.img)"},
 	{ "bootloader", 'b', "FILE", 0, "First-stage bootloader image (RTL837x; omit for RTL836x)"},
-	{ "mini", 'm', "FILE", 0, "Mini updater image (0x5000-0xbfff)"},
+	{ "fw_updater", 'm', "FILE", 0, "fw_updater image (0x5000-0xbfff)"},
 	{ "config", 'c', "ADDR", 0, "Configuration start in flash (for M)"},
 	{ "html", 'H', "ADDR", 0, "Web UI data start in flash (reserved area)"},
 	{ "size", 's', "SIZE", 0, "Image size, default 0x80000"},
@@ -90,7 +90,7 @@ static struct argp_option options[] = {
 struct arguments {
 	char *input_file;
 	char *bootloader_file;
-	char *mini_file;
+	char *fw_updater_file;
 	uint32_t config_start;
 	uint32_t html_start;
 	uint32_t image_size;
@@ -110,7 +110,7 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 		arguments->bootloader_file = arg;
 		break;
 	case 'm':
-		arguments->mini_file = arg;
+		arguments->fw_updater_file = arg;
 		break;
 	case 'c':
 	case 'H':
@@ -219,7 +219,7 @@ int main(int argc, char **argv)
 
 	arguments.input_file = NULL;
 	arguments.bootloader_file = NULL;
-	arguments.mini_file = NULL;
+	arguments.fw_updater_file = NULL;
 	arguments.config_start = 0;
 	arguments.html_start = 0;
 	arguments.image_size = IMAGE_SIZE;
@@ -228,8 +228,8 @@ int main(int argc, char **argv)
 
 	/* -b is optional: without it the image is the RTL836x layout, which
 	 * has no first stage. */
-	if (!arguments.input_file || !arguments.mini_file) {
-		printf("The application (-i) and the mini updater (-m) images are "
+	if (!arguments.input_file || !arguments.fw_updater_file) {
+		printf("The application (-i) and the fw_updater (-m) images are "
 		       "required.  Add -b for an RTL837x image with a first-stage "
 		       "bootloader.\n");
 		return 5;
@@ -276,23 +276,23 @@ int main(int argc, char **argv)
 		}
 	}
 
-	/* The mini updater, CRC included. */
-	size_t mini_len = 0;
-	if (!read_into(arguments.mini_file, MINI_START, MINI_END + 2, &mini_len))
+	/* The fw_updater, CRC included. */
+	size_t fw_updater_len = 0;
+	if (!read_into(arguments.fw_updater_file, FW_UPDATER_START, FW_UPDATER_END + 2, &fw_updater_len))
 		return 5;
-	if (mini_len != MINI_END + 2 - MINI_START) {
-		printf("%s: is %zu bytes, the mini updater region needs %u\n",
-		       arguments.mini_file, mini_len,
-		       (unsigned)(MINI_END + 2 - MINI_START));
+	if (fw_updater_len != FW_UPDATER_END + 2 - FW_UPDATER_START) {
+		printf("%s: is %zu bytes, the fw_updater region needs %u\n",
+		       arguments.fw_updater_file, fw_updater_len,
+		       (unsigned)(FW_UPDATER_END + 2 - FW_UPDATER_START));
 		return 5;
 	}
 	uint16_t crc = 0;
-	for (uint32_t i = MINI_START; i < MINI_END + 2; i++)
+	for (uint32_t i = FW_UPDATER_START; i < FW_UPDATER_END + 2; i++)
 		crc = crc16_update(crc, buffer[i]);
 	if (crc != CRC_RESIDUE) {
 		printf("%s: CRC16 residue is 0x%04x, expected 0x%04x; the "
-		       "bootloader would reject the mini updater\n",
-		       arguments.mini_file, crc, CRC_RESIDUE);
+		       "bootloader would reject the fw_updater\n",
+		       arguments.fw_updater_file, crc, CRC_RESIDUE);
 		return 5;
 	}
 
@@ -337,7 +337,7 @@ int main(int argc, char **argv)
 		if (bank == 1) {
 			printf("%s: code at logical 0x%x (BANK1): PSBANK 1 maps "
 			       "flash 0x4000-0xffff, which holds the bootloader "
-			       "and the mini updater; link BANK1 above that, e.g. "
+			       "and the fw_updater; link BANK1 above that, e.g. "
 			       "-Wl-bBANK1=0x54000\n",
 			       arguments.input_file, src);
 			return 5;
@@ -364,7 +364,7 @@ int main(int argc, char **argv)
 
 	/* Header and M of the main-code region.  The CRC covers the web UI data
 	 * and the configuration as well, which are added after this tool, so its
-	 * two bytes stay erased here and utils/crc_calculator fills them. */
+	 * two bytes stay erased here and toolchain/bin/utils/crc_calculator fills them. */
 	buffer[APP_START] = app_chunks & 0xff;
 	buffer[APP_START + 1] = app_chunks >> 8;
 	buffer[app_m_addr] = (arguments.config_start >> 8) & 0xff;
@@ -376,8 +376,8 @@ int main(int argc, char **argv)
 		printf("Bootloader: %zu bytes at 0x0\n", boot_len);
 	else
 		printf("No bootloader: RTL836x autoload layout at 0x0\n");
-	printf("Mini updater: %zu bytes at 0x%lx\n", mini_len,
-	       (unsigned long)MINI_START);
+	printf("fw_updater: %zu bytes at 0x%lx\n", fw_updater_len,
+	       (unsigned long)FW_UPDATER_START);
 	printf("Application: N=%lu (0x%lx bytes), M=0x%x, CRC at 0x%lx\n",
 	       (unsigned long)app_chunks, (unsigned long)app_region_len,
 	       arguments.config_start >> 8, (unsigned long)app_crc_addr);

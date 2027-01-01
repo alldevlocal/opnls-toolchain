@@ -9,11 +9,11 @@
  * That is the check the bootloader makes before it starts the application.
  *
  * The region ends where the configuration starts, so the CRC covers the code,
- * the web UI data and the configuration.  utils/imagebuilder writes the
+ * the web UI data and the configuration.  toolchain/bin/utils/imagebuilder writes the
  * header and M, and leaves the CRC bytes erased; this tool fills them in.
  *
  * Nothing at the end of the image is touched: the application region CRC and
- * the mini updater CRC at 0xbffe are the only checks the bootloader needs.
+ * the fw_updater CRC at 0xbffe are the only checks the bootloader needs.
  */
 #include <stdio.h>
 #include <stdint.h>
